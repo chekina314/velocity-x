@@ -1,0 +1,96 @@
+name: Build Game EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-game-exe.yml'
+      - 'velocity-x-carriere.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Decompresser le jeu
+        shell: pwsh
+        run: Expand-Archive -Path velocity-x-carriere.zip -DestinationPath game -Force
+
+      - name: Preparer Electron
+        shell: bash
+        run: |
+          PKG=$(find game -name package.json -not -path "*/node_modules/*" | head -n 1)
+          cd "$(dirname "$PKG")"
+          echo "GAME_DIR=$(pwd)" >> $GITHUB_ENV
+          cat > electron-main.cjs <<'JS'
+          const { app, BrowserWindow } = require('electron');
+          const path = require('path');
+          function createWindow() {
+            const win = new BrowserWindow({
+              width: 1280,
+              height: 720,
+              backgroundColor: '#050914',
+              autoHideMenuBar: true,
+              title: 'Velocity X',
+              webPreferences: { backgroundThrottling: false },
+            });
+            win.loadFile(path.join(__dirname, 'dist', 'index.html'));
+          }
+          app.whenReady().then(createWindow);
+          app.on('window-all-closed', () => app.quit());
+          JS
+          cat > electron-builder.yml <<'YML'
+          appId: com.velocityx.game
+          productName: VelocityX
+          directories:
+            output: release
+          files:
+            - dist/**
+            - electron-main.cjs
+            - package.json
+          win:
+            target: portable
+          YML
+
+      - name: Installer et compiler
+        shell: bash
+        run: |
+          cd "$GAME_DIR"
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm install --save-dev electron electron-builder --legacy-peer-deps --no-audit --no-fund
+          npm run build -- --base=./
+          npm pkg set main=electron-main.cjs
+          npm pkg set description="Velocity X"
+          npm pkg set author="Velocity X"
+          npm pkg delete dependencies
+
+      - name: Creer le .exe
+        shell: bash
+        run: |
+          cd "$GAME_DIR"
+          npx electron-builder --win portable --config electron-builder.yml --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VelocityX-exe
+          path: ${{ env.GAME_DIR }}/release/*.exe
+
+      - name: Publier le .exe en telechargement direct
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXE=$(ls "$GAME_DIR"/release/*.exe | head -n 1)
+          gh release create "exe-${{ github.run_number }}" "$EXE" \
+            --title "Velocity X (exe) ${{ github.run_number }}" \
+            --notes "Version Windows portable" \
+            --repo "${{ github.repository }}"
