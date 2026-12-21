@@ -1,0 +1,55 @@
+name: Deploy Game
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/deploy-game.yml'
+      - 'velocity-x-carriere.zip'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Decompresser le jeu
+        run: |
+          unzip -q ./velocity-x-carriere.zip -d game
+          PKG=$(find game -name package.json -not -path "*/node_modules/*" | head -n 1)
+          echo "GAME_DIR=$(dirname "$PKG")" >> $GITHUB_ENV
+
+      - name: Installer et compiler
+        run: |
+          cd "$GAME_DIR"
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build -- --base=./
+          mv dist "$GITHUB_WORKSPACE/site"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
